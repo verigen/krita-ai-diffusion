@@ -393,6 +393,8 @@ def civitai_arch(base_model: str):
     if name.startswith("sd 3"):
         return Arch.sd3
     if "flux" in name:
+        if "flux.3" in name or "flux 3" in name:
+            return Arch.flux3
         if "klein" in name:
             return Arch.flux2_9b if "9b" in name else Arch.flux2_4b
         return Arch.flux_k if "kontext" in name else Arch.flux
