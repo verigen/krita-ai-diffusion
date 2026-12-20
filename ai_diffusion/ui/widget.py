@@ -132,7 +132,7 @@ class AdvancedSettingsWidget(QWidget):
         grid.addWidget(self.seed_controls, 1, 1, 1, 2)
 
         self.resolution_input = DoubleSliderSpinBox()
-        self.resolution_input.setRange(0.3, 1.5, 1)
+        self.resolution_input.setRange(0.3, 2.0, 1)
         self.resolution_input.widget().setPrefix(_("Multiplier") + ": x ")
         self.resolution_input.widget().setToolTip(Settings._resolution_multiplier.desc)
         grid.addWidget(QLabel(_("Resolution"), self), 2, 0)
