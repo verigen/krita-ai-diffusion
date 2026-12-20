@@ -63,19 +63,33 @@ def generate_seed():
 
 
 def sampling_from_style(style: Style, strength: float, is_live: bool):
-    sampler_name = style.live_sampler if is_live else style.sampler
     cfg = style.live_cfg_scale if is_live else style.cfg_scale
     min_steps, max_steps = style.get_steps(is_live=is_live)
-    preset = SamplerPresets.instance()[sampler_name]
+    preset = style.get_sampler_preset(is_live)
     result = SamplingInput(
         sampler=preset.sampler,
         scheduler=preset.scheduler,
         cfg_scale=cfg or preset.cfg,
         total_steps=max_steps,
+        sigmas=list(preset.sigmas) if preset.sigmas else None,
+        sampler_args=dict(preset.sampler_args) if preset.sampler_args else None,
     )
     if strength < 1.0:
-        result.total_steps, result.start_step = apply_strength(strength, max_steps, min_steps)
+        result.total_steps, result.start_step = _apply_sampling_strength(
+            result, strength, min_steps
+        )
     return result
+
+
+def sigma_start_step(sigmas: list[float], strength: float) -> int:
+    """Index of the fixed sigma closest to `strength`, always leaving at least one step."""
+    return min(range(len(sigmas) - 1), key=lambda i: abs(sigmas[i] - strength))
+
+
+def _apply_sampling_strength(sampling: SamplingInput, strength: float, min_steps: int = 0):
+    if sampling.sigmas:
+        return len(sampling.sigmas) - 1, sigma_start_step(sampling.sigmas, strength)
+    return apply_strength(strength, sampling.total_steps, min_steps)
 
 
 def apply_strength(strength: float, steps: int, min_steps: int = 0) -> tuple[int, int]:
@@ -109,9 +123,11 @@ def _sampler_params(sampling: SamplingInput, extent: Extent, strength: float | N
         "cfg": sampling.cfg_scale,
         "seed": sampling.seed,
         "extent": extent,
+        "sigmas": sampling.sigmas,
+        "sampler_args": sampling.sampler_args,
     }
     if strength is not None:
-        params["steps"], params["start_at_step"] = apply_strength(strength, sampling.total_steps)
+        params["steps"], params["start_at_step"] = _apply_sampling_strength(sampling, strength)
     return params
 
 

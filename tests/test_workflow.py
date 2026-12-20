@@ -1544,7 +1544,7 @@ def test_minimax_h3_graph(kind: WorkflowKind):
     models = _minimax_models()
     style = Style(Path("minimax.json"))
     style.checkpoints = ["mm"]
-    style.sampler, style.sampler_steps, style.cfg_scale = "MiniMax H3 - Euler", 6, 1.0
+    style.sampler, style.sampler_steps, style.cfg_scale = "MiniMax H3 - LCM", 6, 1.0
     files = FileLibrary(FileCollection(), FileCollection())
     canvas_extent = Extent(1024, 768)
     canvas = canvas_extent if kind is WorkflowKind.generate else Image.create(canvas_extent)
@@ -1562,6 +1562,12 @@ def test_minimax_h3_graph(kind: WorkflowKind):
     (enc,) = by_class("MiniMaxH3ImageConditioning")
     assert by_class("ConditioningZeroOut")
     assert not by_class("EmptySD3LatentImage") and not by_class("EmptyLatentImage")
+    (lcm,) = by_class("SamplerLCM")
+    assert lcm["inputs"] == {"s_noise": 1.1, "s_noise_end": 0.9, "noise_clip_std": 0.0}
+    (sigmas,) = by_class("ManualSigmas")
+    assert sigmas["inputs"]["sigmas"] == "1, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0"
+    assert not by_class("BasicScheduler") and not by_class("KSamplerSelect")
+    assert by_class("BasicGuider")
     if kind is WorkflowKind.generate:
         assert (enc["inputs"]["width"], enc["inputs"]["height"]) == (4640, 3488)
         assert "images.image_1" not in enc["inputs"]
@@ -1577,6 +1583,33 @@ def test_minimax_h3_graph(kind: WorkflowKind):
     while final["class_type"] != "ImageScale":
         final = nodes[next(v for v in final["inputs"].values() if isinstance(v, list))[0]]
     assert (final["inputs"]["width"], final["inputs"]["height"]) == (1024, 768)
+
+
+@pytest.mark.parametrize(
+    "strength,start", [(1.0, 0), (0.9, 2), (0.5, 4), (0.4, 4), (0.1, 5), (0.0, 5)]
+)
+def test_sigma_start_step(strength: float, start: int):
+    sigmas = [1.0, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0.0]
+    assert workflow.sigma_start_step(sigmas, strength) == start
+
+
+def test_minimax_h3_refine_strength_cuts_sigmas():
+    models = _minimax_models()
+    style = Style(Path("minimax.json"))
+    style.checkpoints = ["mm"]
+    style.sampler = "MiniMax H3 - LCM"
+    files = FileLibrary(FileCollection(), FileCollection())
+    canvas = Image.create(Extent(1024, 768))
+    cond = ConditioningInput("a castle")
+    job = workflow.prepare(
+        WorkflowKind.refine, canvas, cond, style, 1, models, files, default_perf, strength=0.5
+    )
+    sampling = ensure(job.sampling)
+    assert (sampling.total_steps, sampling.start_step) == (6, 4)
+    w = workflow.create(job, models)
+    (split,) = [n for n in w.root.values() if n["class_type"] == "SplitSigmas"]
+    assert split["inputs"]["step"] == 4
+    assert w.root[split["inputs"]["sigmas"][0]]["class_type"] == "ManualSigmas"
 
 
 def test_minimax_h3_inpaint_graph():

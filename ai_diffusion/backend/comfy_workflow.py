@@ -350,6 +350,8 @@ class ComfyWorkflow:
         cfg=7.0,
         seed=-1,
         extent: Extent | None = None,
+        sigmas: list[float] | None = None,
+        sampler_args: dict[str, Any] | None = None,
     ):
         self.sample_count += steps - start_at_step
 
@@ -361,17 +363,20 @@ class ComfyWorkflow:
         else:
             guider = self.cfg_guider(model, cond, cfg)
 
-        sigmas = self.scheduler_sigmas(model, scheduler, steps, arch, extent)
+        if sigmas:
+            sigma_out = self.manual_sigmas(sigmas)
+        else:
+            sigma_out = self.scheduler_sigmas(model, scheduler, steps, arch, extent)
         if start_at_step > 0:
-            _, sigmas = self.split_sigmas(sigmas, start_at_step)
+            _, sigma_out = self.split_sigmas(sigma_out, start_at_step)
 
         return self.add(
             "SamplerCustomAdvanced",
             output_count=2,
             noise=self.random_noise(seed),
             guider=guider,
-            sampler=self.sampler_select(sampler),
-            sigmas=sigmas,
+            sampler=self.sampler_select(sampler, sampler_args),
+            sigmas=sigma_out,
             latent_image=latent_image,
         )[1]
 
@@ -444,6 +449,9 @@ class ComfyWorkflow:
                 denoise=1.0,
             )
 
+    def manual_sigmas(self, sigmas: list[float]):
+        return self.add("ManualSigmas", 1, sigmas=", ".join(f"{s:g}" for s in sigmas))
+
     def split_sigmas(self, sigmas: Output, step=0):
         return self.add(
             "SplitSigmas",
@@ -475,8 +483,10 @@ class ComfyWorkflow:
             noise_seed=noise_seed,
         )
 
-    def sampler_select(self, sampler_name="dpmpp_2m_sde_gpu"):
-        if sampler_name == "euler_cfgpp":
+    def sampler_select(self, sampler_name="dpmpp_2m_sde_gpu", args: dict[str, Any] | None = None):
+        if sampler_name == "lcm" and args:
+            return self.add_cached("SamplerLCM", 1, **args)
+        elif sampler_name == "euler_cfgpp":
             return self.add_cached(
                 "SamplerEulerCFGpp",
                 output_count=1,

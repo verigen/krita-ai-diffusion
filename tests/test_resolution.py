@@ -417,3 +417,20 @@ def test_prepare_minimax_h3_extent():
     r, batch = resolution.prepare_extent(Extent(1024, 1024), Arch.minimax_h3, dummy_style, perf)
     assert r.extent.initial == r.extent.desired == Extent(4000, 4000)
     assert r.extent.input == r.extent.target == Extent(1024, 1024) and batch == 1
+
+
+@pytest.mark.parametrize(
+    "preferred,megapixels", [(2000, 4), (2832, 8), (4000, 16), (4896, 24), (5656, 32), (6928, 48)]
+)
+def test_prepare_minimax_h3_preferred_resolution(preferred: int, megapixels: int):
+    style = Style(Path("dummy.json"))
+    style.preferred_resolution = preferred
+    input = Extent(1536, 1024)
+    image = Image.create(input)
+    r, batch = resolution.prepare_image(image, Arch.minimax_h3, style, perf)
+    initial = r.extent.initial
+    assert initial == r.extent.desired and initial.is_multiple_of(32)
+    assert abs(initial.pixel_count / 10**6 - megapixels) / megapixels < 0.03  # multiple of 32
+    assert abs(initial.width / initial.height - 1.5) < 0.02
+    assert r.extent.input == r.extent.target == input and batch == 1
+    assert r.initial_image and r.initial_image.extent == input  # never upscaled on the client

@@ -77,6 +77,8 @@ class SamplingInput:
     total_steps: int
     start_step: int = 0
     seed: int = 0
+    sigmas: list[float] | None = None
+    sampler_args: dict[str, Any] | None = None
 
     @property
     def actual_steps(self):
@@ -278,7 +280,7 @@ def _base_cost(arch: Arch):
     if arch in (Arch.zimage, Arch.moss, Arch.fibo2):
         return 6
     if arch is Arch.minimax_h3:
-        return 8  # always diffuses at ~16MP
+        return 8  # diffuses at 16MP by default (style preferred resolution overrides)
     return 1
 
 

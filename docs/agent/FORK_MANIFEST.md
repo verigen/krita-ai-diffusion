@@ -24,7 +24,7 @@ Keep this file up to date whenever a fork feature is added, changed or dropped.
 | F7 | MOSS-Image model support | e2b5552 | model | **upstream PR #2640** (draft), #2643 (qt5) |
 | F8 | Fibo 2.0 model support | a49d8df | model | **upstream PR #2646** (draft) |
 | F9 | PiD latent upscale method (Upscale workspace) | 108415c | feature | **to be dropped on next rebase** (poor results) |
-| F10 | MiniMax-H3-Image model support (T2I + edit, always 16MP) | 57fc4f1 | model | none known (2026-11-11: no upstream PR or commit) |
+| F10 | MiniMax-H3-Image model support (T2I + edit, 16MP default / style preferred resolution, LCM + manual sigmas) | 57fc4f1 | model | none known (2026-11-11: no upstream PR or commit) |
 
 Merge commits af755ac and 480e679 only combine the F1 and F2 feature branches and add no content.
 
@@ -142,7 +142,10 @@ one rewrites the same lines and bumps `comfy_version`.
 **F10 specifics (must survive any rebase or upstream fusion):**
 - **16MP rule.** MiniMax-H3-Image is native between 4 and 20MP and gives the best results at 16MP.
   `resolution.prepare_diffusion_input` returns early via `_prepare_minimax_h3`: initial = desired is
-  the canvas scaled to `minimax_h3_pixels` (16MP), as a multiple of 32 (`diffusion_multiple`).
+  the canvas scaled to `minimax_h3_pixel_count(style)`, as a multiple of 32 (`diffusion_multiple`).
+  That is 16MP (`minimax_h3_pixels`) by default; a style's Preferred Resolution (side length,
+  squared, e.g. 6928 = 48MP) overrides it, so 4/8/16/24/32/48MP variants are separate styles.
+  The style editor allows up to 10000 and its Override checkbox starts MiniMax at 4000 (16MP).
   It ignores the resolution multiplier, max pixel count and batch size settings, and it applies to
   generate, refine/edit, inpaint crops and Live.
 - **No 16MP image over the network.** The client never upscales. Images and masks are uploaded at
@@ -155,7 +158,14 @@ one rewrites the same lines and bumps `comfy_version`.
   `SetLatentNoiseMask` works on 5D latents.
 - `text_encode_minimax_h3` always passes an explicit width/height (an extent, or `GetImageSize` of the
   input). With 0 the node falls back to a 1024–2048 short edge. The negative prompt is
-  `ConditioningZeroOut` (cfg 1, 6-step euler/simple preset "MiniMax H3 - Euler").
+  `ConditioningZeroOut` (cfg 1, so `BasicGuider`).
+- **Sampler preset "MiniMax H3 - LCM"** (from the tuned reference workflows): `SamplerLCM`
+  (`s_noise` 1.1 → `s_noise_end` 0.9, `noise_clip_std` 0) over the fixed `ManualSigmas`
+  `1, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0`. For this, `SamplerPreset` and `SamplingInput` gained
+  optional `sigmas` and `sampler_args`. With sigmas set, the step count is always `len(sigmas) - 1`
+  (`Style.get_steps`). Strength below 1 starts at the fixed sigma closest to the strength
+  (`workflow.sigma_start_step`, at least one step) via `SplitSigmas`. The strength widget shows and
+  snaps to that cut. The old "MiniMax H3 - Euler" preset stays for existing user styles.
 - The in-graph prompt expander from the reference workflows (TextGenerateV2 + Qwen3.5-9B) was left
   out on purpose. Use F2 instead.
 - **Tooling dependency:** `verigen/comfyui-tooling-nodes` branch `feature/minimax-h3-image` (8ea598d)
