@@ -205,6 +205,9 @@ def load_checkpoint_with_lora(w: ComfyWorkflow, checkpoint: CheckpointInput, mod
     if arch.supports_attention_guidance and checkpoint.self_attention_guidance:
         model = w.apply_self_attention_guidance(model)
 
+    if arch is Arch.moss:  # official MOSS-Image setting: skip layer 22 on the negative branch
+        model = w.apply_skip_layer_guidance(model, single_layers="22", end=0.5)
+
     return model, Clip(clip, arch), vae
 
 
