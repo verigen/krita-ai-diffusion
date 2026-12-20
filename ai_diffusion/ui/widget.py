@@ -789,6 +789,7 @@ class WorkspaceSelectWidget(QToolButton):
         Workspace.upscaling: theme.icon("workspace-upscaling"),
         Workspace.animation: theme.icon("workspace-animation"),
         Workspace.custom: theme.icon("workspace-custom"),
+        Workspace.prompts: theme.icon("workspace-prompts"),
     }
 
     _value = Workspace.generation
@@ -801,6 +802,7 @@ class WorkspaceSelectWidget(QToolButton):
         menu.addAction(self._create_action(_("Upscale"), Workspace.upscaling))
         menu.addAction(self._create_action(_("Animation"), Workspace.animation))
         menu.addAction(self._create_action(_("Graph"), Workspace.custom))
+        menu.addAction(self._create_action(_("Prompts"), Workspace.prompts))
 
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.setMenu(menu)
