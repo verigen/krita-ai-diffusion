@@ -350,6 +350,8 @@ class ComfyWorkflow:
         cfg=7.0,
         seed=-1,
         extent: Extent | None = None,
+        sigmas: list[float] | None = None,
+        sampler_args: dict[str, Any] | None = None,
     ):
         self.sample_count += steps - start_at_step
 
@@ -361,17 +363,20 @@ class ComfyWorkflow:
         else:
             guider = self.cfg_guider(model, cond, cfg)
 
-        sigmas = self.scheduler_sigmas(model, scheduler, steps, arch, extent)
+        if sigmas:
+            sigma_out = self.manual_sigmas(sigmas)
+        else:
+            sigma_out = self.scheduler_sigmas(model, scheduler, steps, arch, extent)
         if start_at_step > 0:
-            _, sigmas = self.split_sigmas(sigmas, start_at_step)
+            _, sigma_out = self.split_sigmas(sigma_out, start_at_step)
 
         return self.add(
             "SamplerCustomAdvanced",
             output_count=2,
             noise=self.random_noise(seed),
             guider=guider,
-            sampler=self.sampler_select(sampler),
-            sigmas=sigmas,
+            sampler=self.sampler_select(sampler, sampler_args),
+            sigmas=sigma_out,
             latent_image=latent_image,
         )[1]
 
@@ -452,6 +457,9 @@ class ComfyWorkflow:
                 denoise=1.0,
             )
 
+    def manual_sigmas(self, sigmas: list[float]):
+        return self.add("ManualSigmas", 1, sigmas=", ".join(f"{s:g}" for s in sigmas))
+
     def split_sigmas(self, sigmas: Output, step=0):
         return self.add(
             "SplitSigmas",
@@ -483,8 +491,10 @@ class ComfyWorkflow:
             noise_seed=noise_seed,
         )
 
-    def sampler_select(self, sampler_name="dpmpp_2m_sde_gpu"):
-        if sampler_name == "euler_cfgpp":
+    def sampler_select(self, sampler_name="dpmpp_2m_sde_gpu", args: dict[str, Any] | None = None):
+        if sampler_name == "lcm" and args:
+            return self.add_cached("SamplerLCM", 1, **args)
+        elif sampler_name == "euler_cfgpp":
             return self.add_cached(
                 "SamplerEulerCFGpp",
                 output_count=1,
@@ -732,6 +742,28 @@ class ComfyWorkflow:
             args[f"images.image_{i + 1}"] = image
         positive, negative, _ = self.add("TextEncodeFibo2", 3, **args)
         return ConditioningOutput(positive, negative)
+
+    def text_encode_minimax_h3(
+        self,
+        clip: Output,
+        vae: Output | None,
+        images: list[Output] | None,
+        prompt: str | Output,
+        size: Extent | Output,
+    ):
+        """Returns conditioning and an empty (5D) latent with the extent of `size`."""
+        images = [] if images is None else images
+        args: dict[str, Any] = {"clip": clip, "vae": vae, "prompt": prompt}
+        # Always pass explicit size: 0 makes the node rescale to a 1024-2048 short edge
+        if isinstance(size, Extent):
+            args["width"], args["height"] = size.width, size.height
+        else:
+            args["width"], args["height"], _ = self.add("GetImageSize", 3, image=size)
+        for i, image in enumerate(images):
+            args[f"images.image_{i + 1}"] = image
+        positive, latent = self.add("MiniMaxH3ImageConditioning", 2, **args)
+        negative = self.add("ConditioningZeroOut", 1, conditioning=positive)
+        return ConditioningOutput(positive, negative), latent
 
     def background_region(self, conditioning: Output):
         return self.add("ETN_BackgroundRegion", 1, conditioning=conditioning)

@@ -23,6 +23,7 @@ Keep this file up to date whenever a fork feature is added, changed or dropped.
 | F8 | Fibo 2.0 | Add Fibo 2.0 model support | not in upstream (PR #2646 closed unmerged) |
 | F1 | Prompt Library workspace + `/` expansion | Add Prompt Library workspace with inline expansion | not in upstream |
 | F2 | LLM prompt enhancer | Add LLM-backed prompt enhancer | not in upstream |
+| F10 | MiniMax-H3-Image (T2I + edit, 16MP default / style preferred resolution, LCM + fixed sigmas) | Add MiniMax-H3-Image model support | not in upstream |
 
 Dropped:
 - **F3** Qwen 2.1 RGBA → RGB guards: no longer needed. The ComfyUI and inpaint-nodes versions pinned by
@@ -93,8 +94,48 @@ applies to zero-SNR models and never had an effect.
 
 **Server pins:** `comfy_version` is upstream's (`237920d`), which is newer than any kept model needs.
 
-**Tooling nodes:** detection of Fibo 2 needs the fork of comfyui-tooling-nodes. Upstream's tooling
+**Tooling nodes:** detection of Fibo 2 needs the `verigen-features` branch of the
+comfyui-tooling-nodes fork, which follows the same one-commit-per-feature rule. Upstream's tooling
 nodes already detect MOSS and FLUX.3.
+
+### F10: MiniMax-H3-Image
+
+`Arch.minimax_h3`, text encoder `qwen_3vl_32b_minimax` (CLIP type `minimax`), VAE `minimax_h3_image_vae`,
+style `minimax-h3-image.json` (int8_convrot and w4a8 quants). The same checkpoint generates and edits.
+Also touches `backend/resolution.py`, `style.py`, `ui/style.py` and `ui/widget.py`.
+
+**F10 specifics (must survive any rebase or upstream fusion):**
+- **16MP rule.** MiniMax-H3-Image is native between 4 and 20MP and gives the best results at 16MP.
+  `resolution.prepare_diffusion_input` returns early via `_prepare_minimax_h3`: initial = desired is
+  the canvas scaled to `minimax_h3_pixel_count(style)`, as a multiple of 32 (`diffusion_multiple`).
+  That is 16MP (`minimax_h3_pixels`) by default; a style's Preferred Resolution (side length,
+  squared, e.g. 6928 = 48MP) overrides it, so 4/8/16/24/32/48MP variants are separate styles.
+  The style editor allows up to 10000 (upstream: 8192) and its Override checkbox starts MiniMax at 4000 (16MP).
+  It ignores the resolution multiplier, max pixel count and batch size settings, and it applies to
+  generate, refine/edit, inpaint crops and Live.
+- **No 16MP image over the network.** The client never upscales. Images and masks are uploaded at
+  canvas or crop size, and scaled to 16MP in the graph (`scale_to_initial`). Results are scaled back
+  to the target in the graph (`scale_to_target`) before `ETN_SaveImageCache`. Canvases above 16MP are
+  downscaled before upload and upscaled back with the fast upscaler.
+- **5D latent.** The model needs a `[B,24,1,H/16,W/16]` latent. `generate()` uses the empty latent
+  returned by `MiniMaxH3ImageConditioning` (`encode_prompt(..., extent=)`) instead of
+  `empty_latent_image`. Refine/inpaint VAE-encode (the VAE has `latent_dim = 3`), and
+  `SetLatentNoiseMask` works on 5D latents.
+- `text_encode_minimax_h3` always passes an explicit width/height (an extent, or `GetImageSize` of the
+  input). With 0 the node falls back to a 1024–2048 short edge. The negative prompt is
+  `ConditioningZeroOut` (cfg 1, so `BasicGuider`).
+- **Sampler preset "MiniMax H3 - LCM"** (from the tuned reference workflows): `SamplerLCM`
+  (`s_noise` 1.1 → `s_noise_end` 0.9, `noise_clip_std` 0) over the fixed `ManualSigmas`
+  `1, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0`. For this, `SamplerPreset` and `SamplingInput` gained
+  optional `sigmas` and `sampler_args`. With sigmas set, the step count is always `len(sigmas) - 1`
+  (`Style.get_steps`); upstream's `fixed_step_count` is also set, which disables the steps slider. Strength below 1 starts at the fixed sigma closest to the strength
+  (`workflow.sigma_start_step`, at least one step) via `SplitSigmas`. The strength widget shows and
+  snaps to that cut. The old "MiniMax H3 - Euler" preset stays for existing user styles.
+- The in-graph prompt expander from the reference workflows (TextGenerateV2 + Qwen3.5-9B) was left
+  out on purpose. Use F2 instead.
+- **Tooling dependency:** `verigen/comfyui-tooling-nodes` branch `verigen-features`
+  maps `MiniMaxH3Image` → `minimax-h3-image`. It also has a key-based fallback (`detect_minimax_h3_image`)
+  so the quantized DiTs (int8_convrot, w4a8) are detected. Without it the checkpoint shows as unknown.
 
 **Shared hotspots** (conflict with any upstream model addition): the `Arch` enum, `from_string`,
 `supports_edit`, `text_encoders`, `Arch.list()`, `can_substitute_instruction`, `search_paths` and
@@ -123,7 +164,7 @@ nodes already detect MOSS and FLUX.3.
 
 1. `git fetch upstream`, fast-forward `main` to the new release, update the header above.
 2. For each feature, re-check upstream for overlap: PRs, `git log`, and grep for its identifiers
-   (`Arch.flux3`, `Arch.fibo2`, `PromptLibrary`, `llm_client`).
+   (`Arch.flux3`, `Arch.fibo2`, `Arch.minimax_h3`, `PromptLibrary`, `llm_client`).
 3. Record a decision per feature (keep / drop / fuse) in the log below. For models follow the policy.
 4. Rebase `verigen-features` onto `main` in a separate worktree. Krita loads the plugin from the main
    checkout, so don't leave that one half-migrated.

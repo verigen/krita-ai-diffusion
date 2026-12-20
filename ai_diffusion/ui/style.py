@@ -259,7 +259,7 @@ class StylePresets(SettingsTab):
         self._clip_skip_check.toggled.connect(self._toggle_clip_skip)
 
         self._resolution_spin = self._style_widgets["preferred_resolution"] = SpinBoxSetting(
-            StyleSettings.preferred_resolution, self, 0, 8192, step=8
+            StyleSettings.preferred_resolution, self, 0, 10000, step=8
         )
         self._resolution_spin.value_changed.connect(self.write)
         self._layout.addWidget(self._resolution_spin)
@@ -439,7 +439,10 @@ class StylePresets(SettingsTab):
     def _toggle_preferred_resolution(self, checked: bool):
         if checked and self._resolution_spin.value == 0:
             sd_ver = resolve_arch(self.current_style, root.connection.client_if_connected)
-            self._resolution_spin.value = 640 if sd_ver is Arch.sd15 else 1024
+            if sd_ver is Arch.minimax_h3:
+                self._resolution_spin.value = 4000  # 16MP, the MiniMax default
+            else:
+                self._resolution_spin.value = 640 if sd_ver is Arch.sd15 else 1024
         elif not checked and self._resolution_spin.value > 0:
             self._resolution_spin.value = 0
 

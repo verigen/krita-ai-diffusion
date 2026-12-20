@@ -46,7 +46,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..backend.client import filter_supported_styles, resolve_arch
-from ..backend.workflow import apply_strength, snap_to_percent
+from ..backend.workflow import apply_strength, sigma_start_step, snap_to_percent
 from ..localization import translate as _
 from ..model.connection import ConnectionState
 from ..model.jobs import JobKind, JobState
@@ -709,22 +709,34 @@ class StrengthWidget(DoubleSliderSpinBox):
         self.widget().setToolTip(tooltip)
 
 
-def _get_steps(model: DocumentModel):
-    is_live = model.live.is_active
+def _is_live(model: DocumentModel) -> bool:
     if model.workspace is Workspace.animation:
-        is_live = model.animation.sampling_quality is SamplingQuality.fast
-    return model.active_style.get_steps(is_live=is_live)
+        return model.animation.sampling_quality is SamplingQuality.fast
+    return model.live.is_active
+
+
+def _get_steps(model: DocumentModel) -> tuple[int, int]:
+    return model.active_style.get_steps(is_live=_is_live(model))
+
+
+def _get_sigmas(model: DocumentModel) -> list[float] | None:
+    return model.active_style.get_sampler_preset(is_live=_is_live(model)).sigmas
 
 
 def _apply_strength(model: DocumentModel, strength_percent: int):
     if strength_percent <= 0:
         return 0, 0
-    min_steps, max_steps = _get_steps(model)
     strength = strength_percent / 100
+    if sigmas := _get_sigmas(model):
+        return len(sigmas) - 1, sigma_start_step(sigmas, strength)
+    min_steps, max_steps = _get_steps(model)
     return apply_strength(strength, steps=max_steps, min_steps=min_steps)
 
 
 def _nearest_percent(model: DocumentModel, strength_percent: int) -> int | None:
+    if sigmas := _get_sigmas(model):  # snap to the fixed sigma where sampling starts
+        _, start_at_step = _apply_strength(model, strength_percent)
+        return round(sigmas[start_at_step] * 100) if strength_percent > 0 else None
     _, max_steps = _get_steps(model)
     steps, start_at_step = _apply_strength(model, strength_percent)
     return snap_to_percent(steps, start_at_step, max_steps=max_steps)

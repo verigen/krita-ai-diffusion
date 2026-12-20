@@ -95,6 +95,7 @@ class Arch(Enum):
     krea2 = "Krea 2"
     moss = "Moss"
     fibo2 = "Fibo 2"
+    minimax_h3 = "MiniMax H3 Image"
 
     auto = "Automatic"
     all = "All"
@@ -147,6 +148,8 @@ class Arch(Enum):
             return Arch.moss
         if string == "fibo2":
             return Arch.fibo2
+        if string in {"minimax-h3-image", "minimax_h3_image"}:
+            return Arch.minimax_h3
         return None
 
     @staticmethod
@@ -214,7 +217,12 @@ class Arch(Enum):
 
     @property
     def supports_edit(self):  # includes text-to-image models that can also edit
-        return self.is_edit or self.is_flux2 or self.is_flux3 or self in (Arch.qwen2, Arch.fibo2)
+        return (
+            self.is_edit
+            or self.is_flux2
+            or self.is_flux3
+            or self in (Arch.qwen2, Arch.fibo2, Arch.minimax_h3)
+        )
 
     @property
     def is_sdxl_like(self):
@@ -268,6 +276,8 @@ class Arch(Enum):
                 return ["qwen_3vl_4b"]
             case Arch.moss:
                 return ["qwen_35_9b"]
+            case Arch.minimax_h3:
+                return ["qwen_3vl_32b_minimax"]
             case _:
                 raise ValueError(f"Unsupported architecture: {self}")
 
@@ -295,6 +305,7 @@ class Arch(Enum):
             Arch.moss,
             Arch.flux3,
             Arch.fibo2,
+            Arch.minimax_h3,
         ]
 
 
@@ -437,7 +448,7 @@ class ControlMode(Enum):
 
     def can_substitute_instruction(self, arch: Arch):
         """True if this control mode is covered by instruction-following edit models."""
-        if arch.is_flux2 or arch.is_flux3 or arch in (Arch.qwen2, Arch.fibo2):
+        if arch.is_flux2 or arch.is_flux3 or arch in (Arch.qwen2, Arch.fibo2, Arch.minimax_h3):
             return self in [
                 ControlMode.style,
                 ControlMode.composition,
@@ -842,6 +853,7 @@ search_paths: dict[str, list[str]] = {
     resource_id(ResourceKind.text_encoder, Arch.all, "qwen_3vl_4b"): ["qwen3vl_4b", "qwen_3vl_4b", "qwen3-vl-4b"],
     resource_id(ResourceKind.text_encoder, Arch.all, "qwen_3vl_8b"): ["qwen3vl_8b", "qwen_3vl_8b", "qwen3-vl-8b"],
     resource_id(ResourceKind.text_encoder, Arch.all, "qwen_35_9b"): ["qwen35_9b", "qwen3.5_9b", "qwen3.5-9b", "qwen35-9b", "qwen_3.5_9b", "qwen_35_9b"],
+    resource_id(ResourceKind.text_encoder, Arch.all, "qwen_3vl_32b_minimax"): ["qwen3vl_32b_minimax", "qwen_3vl_32b_minimax", "qwen3-vl-32b-minimax"],
     resource_id(ResourceKind.vae, Arch.sd15, "default"): ["vae-ft-mse-840000-ema"],
     resource_id(ResourceKind.vae, Arch.sdxl, "default"): ["sdxl_vae"],
     resource_id(ResourceKind.vae, Arch.illu, "default"): ["sdxl_vae"],
@@ -863,6 +875,7 @@ search_paths: dict[str, list[str]] = {
     resource_id(ResourceKind.vae, Arch.moss, "default"): ["flux2-vae_small", "flux2"],
     resource_id(ResourceKind.vae, Arch.flux3, "default"): ["flux2"],
     resource_id(ResourceKind.vae, Arch.fibo2, "default"): ["flux2"],
+    resource_id(ResourceKind.vae, Arch.minimax_h3, "default"): ["minimax_h3_image_vae", "minimax-h3-image-vae"],
 }
 # fmt: on
 
@@ -908,6 +921,8 @@ required_resource_ids = {
     ResourceId(ResourceKind.vae, Arch.flux3, "default"),
     ResourceId(ResourceKind.text_encoder, Arch.fibo2, "qwen_3vl_4b"),
     ResourceId(ResourceKind.vae, Arch.fibo2, "default"),
+    ResourceId(ResourceKind.text_encoder, Arch.minimax_h3, "qwen_3vl_32b_minimax"),
+    ResourceId(ResourceKind.vae, Arch.minimax_h3, "default"),
 }
 
 recommended_resource_ids = [

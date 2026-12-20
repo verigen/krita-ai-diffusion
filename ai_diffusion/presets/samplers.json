@@ -159,5 +159,22 @@
         "steps": 4,
         "minimum_steps": 4,
         "cfg": 1.0
+    },
+    "MiniMax H3 - Euler": {
+        "sampler": "euler",
+        "scheduler": "simple",
+        "steps": 6,
+        "minimum_steps": 4,
+        "cfg": 1.0
+    },
+    "MiniMax H3 - LCM": {
+        "sampler": "lcm",
+        "scheduler": "manual",
+        "steps": 6,
+        "fixed_step_count": true,
+        "minimum_steps": 0,
+        "cfg": 1.0,
+        "sigmas": [1.0, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0.0],
+        "sampler_args": {"s_noise": 1.1, "s_noise_end": 0.9, "noise_clip_std": 0.0}
     }
 }
