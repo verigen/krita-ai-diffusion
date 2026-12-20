@@ -8,6 +8,7 @@ from ai_diffusion.backend.api import (
     InpaintMode,
     InpaintParams,
     RegionInput,
+    SamplingInput,
     WorkflowInput,
     WorkflowKind,
 )
@@ -21,6 +22,17 @@ def test_defaults():
     data = input.to_dict()
     assert data == {"kind": "refine"}
     result = WorkflowInput.from_dict(data)
+    assert result == input
+
+
+def test_serialize_sampling_sigmas():
+    input = WorkflowInput(WorkflowKind.generate)
+    input.sampling = SamplingInput(
+        "lcm", "manual", 1.0, 6, start_step=4, seed=3,
+        sigmas=[1.0, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0.0],
+        sampler_args={"s_noise": 1.1, "s_noise_end": 0.9, "noise_clip_std": 0.0},
+    )  # fmt: skip
+    result = WorkflowInput.from_dict(input.to_dict())
     assert result == input
 
 

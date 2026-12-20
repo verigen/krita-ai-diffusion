@@ -28,7 +28,7 @@ from ai_diffusion.backend.comfy_client import ComfyClient
 from ai_diffusion.backend.comfy_workflow import ComfyWorkflow
 from ai_diffusion.backend.resources import ControlMode, ResourceKind, resource_id
 from ai_diffusion.backend.workflow import detect_inpaint
-from ai_diffusion.files import File, FileCollection, FileLibrary, FileSource
+from ai_diffusion.files import File, FileCollection, FileFormat, FileLibrary, FileSource
 from ai_diffusion.image import Bounds, Extent, Image, ImageCollection, Mask
 from ai_diffusion.pose import Pose
 from ai_diffusion.settings import PerformanceSettings
@@ -1364,3 +1364,115 @@ def test_inpaint_benchmark(pytestconfig, qtapp, client):
 #     workflow["image_data"] = {"bytes": data, "offsets": offsets}
 #     input = WorkflowInput.from_dict(workflow)
 #     run_and_save(qtapp, client, input, "test_reproduce")
+
+
+def _minimax_models():
+    models = ClientModels()
+    models.checkpoints = {
+        "mm": CheckpointInfo(
+            "Minimax-H3-Image/minimax_h3_image_pruned_w4a8.safetensors",
+            Arch.minimax_h3,
+            FileFormat.diffusion,
+        )
+    }
+    models.resources[resource_id(ResourceKind.vae, Arch.minimax_h3, "default")] = (
+        "minimax_h3_image_vae_fp16.safetensors"
+    )
+    te_id = resource_id(ResourceKind.text_encoder, Arch.all, "qwen_3vl_32b_minimax")
+    models.resources[te_id] = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+    return models
+
+
+@pytest.mark.parametrize("kind", [WorkflowKind.generate, WorkflowKind.refine])
+def test_minimax_h3_graph(kind: WorkflowKind):
+    models = _minimax_models()
+    style = Style(Path("minimax.json"))
+    style.checkpoints = ["mm"]
+    style.sampler, style.sampler_steps, style.cfg_scale = "MiniMax H3 - LCM", 6, 1.0
+    files = FileLibrary(FileCollection(), FileCollection())
+    canvas_extent = Extent(1024, 768)
+    canvas = canvas_extent if kind is WorkflowKind.generate else Image.create(canvas_extent)
+    cond = ConditioningInput("make the taxi red", edit_reference=kind is WorkflowKind.refine)
+    job = workflow.prepare(kind, canvas, cond, style, 1, models, files, default_perf)
+    assert job.images is not None
+    if job.images.initial_image is not None:  # uploaded at canvas size, never 16MP
+        assert job.images.initial_image.extent == canvas_extent
+
+    w = workflow.create(job, models)
+    nodes = w.root
+    by_class = lambda c: [n for n in nodes.values() if n["class_type"] == c]
+    clip = by_class("CLIPLoader")[0]["inputs"]
+    assert clip["type"] == "minimax" and "qwen3vl_32b_minimax" in clip["clip_name"]
+    (enc,) = by_class("MiniMaxH3ImageConditioning")
+    assert by_class("ConditioningZeroOut")
+    assert not by_class("EmptySD3LatentImage") and not by_class("EmptyLatentImage")
+    (lcm,) = by_class("SamplerLCM")
+    assert lcm["inputs"] == {"s_noise": 1.1, "s_noise_end": 0.9, "noise_clip_std": 0.0}
+    (sigmas,) = by_class("ManualSigmas")
+    assert sigmas["inputs"]["sigmas"] == "1, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0"
+    assert not by_class("BasicScheduler") and not by_class("KSamplerSelect")
+    assert by_class("BasicGuider")
+    if kind is WorkflowKind.generate:
+        assert (enc["inputs"]["width"], enc["inputs"]["height"]) == (4640, 3488)
+        assert "images.image_1" not in enc["inputs"]
+    else:
+        assert "images.image_1" in enc["inputs"]
+        size_node = nodes[enc["inputs"]["width"][0]]
+        assert size_node["class_type"] == "GetImageSize"
+    # 16MP scaling happens in the graph, output is scaled back before it is sent
+    if kind is WorkflowKind.refine:
+        assert any(n["inputs"]["width"] == 4640 for n in by_class("ImageScale"))
+    (save,) = by_class("ETN_SaveImageCache")
+    final = nodes[save["inputs"]["images"][0]]
+    while final["class_type"] != "ImageScale":
+        final = nodes[next(v for v in final["inputs"].values() if isinstance(v, list))[0]]
+    assert (final["inputs"]["width"], final["inputs"]["height"]) == (1024, 768)
+
+
+@pytest.mark.parametrize(
+    "strength,start", [(1.0, 0), (0.9, 2), (0.5, 4), (0.4, 4), (0.1, 5), (0.0, 5)]
+)
+def test_sigma_start_step(strength: float, start: int):
+    sigmas = [1.0, 0.9675, 0.8875, 0.75, 0.5328, 0.232, 0.0]
+    assert workflow.sigma_start_step(sigmas, strength) == start
+
+
+def test_minimax_h3_refine_strength_cuts_sigmas():
+    models = _minimax_models()
+    style = Style(Path("minimax.json"))
+    style.checkpoints = ["mm"]
+    style.sampler = "MiniMax H3 - LCM"
+    files = FileLibrary(FileCollection(), FileCollection())
+    canvas = Image.create(Extent(1024, 768))
+    cond = ConditioningInput("a castle")
+    job = workflow.prepare(
+        WorkflowKind.refine, canvas, cond, style, 1, models, files, default_perf, strength=0.5
+    )
+    sampling = ensure(job.sampling)
+    assert (sampling.total_steps, sampling.start_step) == (6, 4)
+    w = workflow.create(job, models)
+    (split,) = [n for n in w.root.values() if n["class_type"] == "SplitSigmas"]
+    assert split["inputs"]["step"] == 4
+    assert w.root[split["inputs"]["sigmas"][0]]["class_type"] == "ManualSigmas"
+
+
+def test_minimax_h3_inpaint_graph():
+    models = _minimax_models()
+    style = Style(Path("minimax.json"))
+    style.checkpoints = ["mm"]
+    files = FileLibrary(FileCollection(), FileCollection())
+    canvas = Image.create(Extent(1024, 768))
+    mask = Mask.rectangle(Bounds(100, 100, 256, 192), Bounds(60, 60, 336, 272))
+    cond = ConditioningInput("a red umbrella")
+    inpaint = detect_inpaint(InpaintMode.add_object, mask.bounds, Arch.minimax_h3, cond, 1.0)
+    job = workflow.prepare(
+        WorkflowKind.inpaint, canvas, cond, style, 1, models, files, default_perf, mask=mask,
+        inpaint=inpaint,
+    )  # fmt: skip
+    assert job.images and job.images.initial_image
+    assert job.images.initial_image.extent.pixel_count <= canvas.extent.pixel_count
+    assert job.extent.initial.pixel_count > 15 * 10**6
+    w = workflow.create(job, models)
+    classes = [n["class_type"] for n in w.root.values()]
+    assert "MiniMaxH3ImageConditioning" in classes and "SetLatentNoiseMask" in classes
+    assert "ETN_SaveImageCache" in classes
